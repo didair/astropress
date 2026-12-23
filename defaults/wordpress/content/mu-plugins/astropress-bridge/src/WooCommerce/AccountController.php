@@ -7,7 +7,7 @@ namespace AstroPress\Bridge\WooCommerce;
 use AstroPress\Bridge\Http\InternalRequest;
 use AstroPress\Bridge\Http\JsonResponse;
 
-/** Account endpoints for the signed-in WooCommerce customer. */
+/** Endpoints for the WooCommerce customer behind the current request. */
 final class AccountController
 {
     public static function handle(): never
@@ -32,6 +32,11 @@ final class AccountController
 
         if ($action === 'customer') {
             JsonResponse::send(Customers::current());
+        }
+
+        // Guests can open their order too. They prove that it is theirs with the order key.
+        if ($action === 'order') {
+            JsonResponse::send(['order' => Orders::byKey($payload)]);
         }
 
         $user_id = get_current_user_id();

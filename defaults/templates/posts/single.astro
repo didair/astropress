@@ -1,4 +1,5 @@
 ---
+import { WordPressContent } from 'astropress/components';
 import type { WpSingleTemplateProps as Props } from 'wp-types';
 
 const { Layout, title = 'Untitled post', content = '' } = Astro.props;
@@ -6,6 +7,6 @@ const { Layout, title = 'Untitled post', content = '' } = Astro.props;
 <Layout {...Astro.props}>
   <article>
     <h1>{title}</h1>
-    <div set:html={content} />
+    <div><WordPressContent html={content} /></div>
   </article>
 </Layout>

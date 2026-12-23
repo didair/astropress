@@ -17,6 +17,12 @@ export interface WooQuery {
   [key: string]: QueryValue;
 }
 
+export interface WooPriceRange {
+  /** In the currency's smallest unit, like all Store API prices. */
+  min: number;
+  max: number;
+}
+
 export interface WooCollection<T> {
   items: T[];
   page: number;
@@ -267,6 +273,22 @@ export interface WooOrderQuery {
   status?: string | string[];
   order?: 'asc' | 'desc';
   orderby?: string;
+  /** Names of order fields to return in `meta`. */
+  meta?: string[];
+}
+
+export interface WooOrderLookup {
+  id: number;
+  /** The key from the order's links, with or without `wc_order_`. */
+  key: string;
+  /** Names of order fields to return in `meta`. */
+  meta?: string[];
+}
+
+export interface WooOrderLineItemMeta {
+  id: number;
+  key: string;
+  value: unknown;
 }
 
 export interface WooOrderLineItem {
@@ -276,29 +298,38 @@ export interface WooOrderLineItem {
   name: string;
   quantity: number;
   subtotal: string;
+  subtotalTax: string;
   total: string;
+  totalTax: string;
   sku: string;
   permalink: string;
   image: WooProductImage | null;
-  meta: Record<string, unknown>[];
+  meta: WooOrderLineItemMeta[];
 }
 
 export interface WooOrder {
   id: number;
   number: string;
+  orderKey: string;
   status: string;
   currency: string;
   dateCreated: string | null;
   dateModified: string | null;
+  datePaid: string | null;
+  dateCompleted: string | null;
   total: string;
+  totalTax: string;
   subtotal: string;
   discountTotal: string;
   shippingTotal: string;
+  shippingTax: string;
   paymentMethod: string;
   paymentMethodTitle: string;
   customerNote: string;
   billing: WooCustomerAddress;
   shipping: WooCustomerAddress;
+  /** The fields asked for with `meta`. */
+  meta: Record<string, unknown>;
   lineItems: WooOrderLineItem[];
 }
 

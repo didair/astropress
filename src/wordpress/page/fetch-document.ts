@@ -5,6 +5,8 @@ import type { WordPressDocument } from './document.js';
 export interface FetchDocumentOptions {
   /** Leaves out everything about the visitor, so the result can be shared. */
   anonymous?: boolean;
+  /** REST paths to answer together with the page. */
+  preload?: string[];
 }
 
 export type DocumentResult =
@@ -27,7 +29,9 @@ export async function fetchDocument(
   options: FetchDocumentOptions = {},
 ): Promise<DocumentResult> {
   const visitorHeaders = options.anonymous ? new Headers() : context.headers;
-  const response = await requestPage(visitorHeaders, path, 'document');
+  const response = await requestPage(visitorHeaders, path, 'document', {
+    headers: options.preload?.length ? { 'x-astropress-preload': JSON.stringify(options.preload) } : {},
+  });
 
   if (!response.headers.has(documentHeader)) {
     return { kind: 'response', response: toPublicResponse(response) };
@@ -45,7 +49,7 @@ export async function fetchDocument(
 
 /** Runs hooks on a page URL, as the current visitor. */
 export function requestHooks(context: AstroPressRequestContext, path: string, calls: unknown[]): Promise<Response> {
-  return requestPage(context.headers, path, 'hooks', { calls });
+  return requestPage(context.headers, path, 'hooks', { body: { calls } });
 }
 
 /** Requests a page URL from WordPress, with Astro in the role of the theme. */
@@ -53,10 +57,14 @@ function requestPage(
   visitorHeaders: Headers,
   path: string,
   mode: 'document' | 'hooks',
-  body?: unknown,
+  { body, headers: extraHeaders = {} }: { body?: unknown; headers?: Record<string, string> },
 ): Promise<Response> {
   const { origin, secret } = requireInternalEndpoint();
-  const headers: Record<string, string> = { ...internalHeaders(secret), 'x-astropress-render': mode };
+  const headers: Record<string, string> = {
+    ...extraHeaders,
+    ...internalHeaders(secret),
+    'x-astropress-render': mode,
+  };
 
   for (const name of forwardedRequestHeaders) {
     const value = visitorHeaders.get(name);

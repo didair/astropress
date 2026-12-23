@@ -1,5 +1,6 @@
 import { sharedCache } from '../cache/shared-cache.js';
 import { getOptionalRequestContext, type AstroPressRequestContext } from '../context.js';
+import { noteRead } from './learned-preloads.js';
 import { findInternalEndpoint, getWordPressRequestBaseUrl, internalHeaders, requireInternalEndpoint } from './endpoint.js';
 import { RequestBatcher } from './request-batcher.js';
 
@@ -45,6 +46,7 @@ export async function readRest<T>(path: string, query: Record<string, RestQueryV
     return fetchSingle(normalizedPath) as Promise<RestResponse<T>>;
   }
 
+  noteRead(context, normalizedPath);
   const reader = readerFor(context);
   const cache = reader.has(normalizedPath) ? null : sharedCache();
 

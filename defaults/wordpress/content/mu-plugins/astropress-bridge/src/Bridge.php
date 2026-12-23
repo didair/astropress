@@ -7,11 +7,13 @@ namespace AstroPress\Bridge;
 use AstroPress\Bridge\Assets\BundledAssets;
 use AstroPress\Bridge\Auth\AuthController;
 use AstroPress\Bridge\Cache\ContentVersion;
+use AstroPress\Bridge\Render\AstroBlocks;
 use AstroPress\Bridge\Render\RenderController;
 use AstroPress\Bridge\Rest\Routes;
 use AstroPress\Bridge\Theme\PlaceholderTheme;
 use AstroPress\Bridge\WooCommerce\AccountController;
 use AstroPress\Bridge\WooCommerce\CartSession;
+use AstroPress\Bridge\WooCommerce\Checkout;
 
 /** Composition root: the only place that connects bridge classes to WordPress hooks. */
 final class Bridge
@@ -23,7 +25,9 @@ final class Bridge
         self::registerEndpoints();
         RenderController::register();
         ContentVersion::register();
+        AstroBlocks::register();
         CartSession::register();
+        Checkout::register();
     }
 
     private static function registerTheme(): void

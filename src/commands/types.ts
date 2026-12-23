@@ -120,6 +120,7 @@ export type {
   WpElement,
   WpGlobal,
   WpMedia,
+  WpImageAttributes,
   WpMediaItem,
   WpMediaSize,
   WpMenu,
@@ -164,7 +165,10 @@ export type {
   WooCustomerReviewQuery,
   WooOrder,
   WooOrderLineItem,
+  WooOrderLineItemMeta,
+  WooOrderLookup,
   WooOrderQuery,
+  WooPriceRange,
   WooProduct,
   WooProductAttribute,
   WooProductBrand,
@@ -235,7 +239,7 @@ export type WpArchiveItem<
 > = WpContentItem<PostType, AdditionalData>;
 
 export type WpPageTemplateProps<AdditionalData extends WpAdditionalData = WpAdditionalData> =
-  Omit<BasePageTemplateProps, 'acf' | 'item' | 'route'> & AdditionalData & {
+  Omit<BasePageTemplateProps<{}>, 'acf' | 'item' | 'route'> & AdditionalData & {
   item: WpContentItem<'page', AdditionalData>;
   route: Omit<BasePageTemplateProps['route'], 'item'> & {
     item: WpContentItem<'page', AdditionalData>;
@@ -246,7 +250,7 @@ export type WpSingleTemplateProps<
   PostType extends WpPostType = WpPostType,
   AdditionalData extends WpAdditionalData = WpAdditionalData,
 > =
-  Omit<BaseSingleTemplateProps, 'acf' | 'postType' | 'item' | 'route'> & AdditionalData & {
+  Omit<BaseSingleTemplateProps<string, {}>, 'acf' | 'postType' | 'item' | 'route'> & AdditionalData & {
     postType: PostType;
     item: WpContentItem<PostType, AdditionalData>;
     route: Omit<BaseSingleTemplateProps['route'], 'postType' | 'item'> & {

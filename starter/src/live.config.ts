@@ -1,22 +1,4 @@
-import { defineLiveCollection } from 'astro/content/config';
-import { wpMenuLoader, wpPostTypeLoader, wpRouteLoader } from 'astropress/wordpress';
-import { wpContentItemSchema, wpMenuSchema, wpResolvedRouteSchema } from 'astropress/wordpress';
+import { wordPressCollections } from 'astropress/collections';
 
-export const collections = {
-  routes: defineLiveCollection({
-    loader: wpRouteLoader(),
-    schema: wpResolvedRouteSchema,
-  }),
-  posts: defineLiveCollection({
-    loader: wpPostTypeLoader({ postType: 'post', restBase: 'posts' }),
-    schema: wpContentItemSchema,
-  }),
-  pages: defineLiveCollection({
-    loader: wpPostTypeLoader({ postType: 'page', restBase: 'pages' }),
-    schema: wpContentItemSchema,
-  }),
-  menus: defineLiveCollection({
-    loader: wpMenuLoader(),
-    schema: wpMenuSchema,
-  }),
-};
+// Add custom post types by name: wordPressCollections({ products: 'product' }).
+export const collections = wordPressCollections();

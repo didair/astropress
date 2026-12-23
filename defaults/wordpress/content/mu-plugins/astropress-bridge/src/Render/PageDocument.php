@@ -6,6 +6,7 @@ namespace AstroPress\Bridge\Render;
 
 use AstroPress\Bridge\Auth\AuthContext;
 use AstroPress\Bridge\Http\OutputBuffer;
+use AstroPress\Bridge\WooCommerce\VisitorCart;
 
 /** Everything Astro needs to render the current URL, produced by one WordPress request. */
 final class PageDocument
@@ -37,6 +38,7 @@ final class PageDocument
             'hooks' => (object) $hooks,
             'preload' => $preload,
             'data' => $data,
+            'cart' => VisitorCart::current(),
             'auth' => AuthContext::describe('wp_rest', home_url(self::requestPath())),
         ];
     }

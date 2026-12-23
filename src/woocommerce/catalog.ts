@@ -4,6 +4,7 @@ import type {
   QueryValue,
   WooAttribute,
   WooCollection,
+  WooPriceRange,
   WooProduct,
   WooProductTerm,
   WooQuery,
@@ -26,6 +27,16 @@ export async function getProductCollection(query: WooQuery = {}): Promise<WooCol
     total: Number(headers['x-wp-total'] ?? items.length),
     totalPages: Number(headers['x-wp-totalpages'] ?? 1),
   };
+}
+
+/** The lowest and highest price of the products a query matches, or null when there are none. */
+export async function getProductPriceRange(query: WooQuery = {}): Promise<WooPriceRange | null> {
+  const { price_range: range } = await read<{ price_range: { min_price: string; max_price: string } | null }>(
+    'products/collection-data',
+    { ...query, calculate_price_range: true },
+  );
+
+  return range && { min: Number(range.min_price), max: Number(range.max_price) };
 }
 
 export function getProduct(id: number): Promise<WooProduct> {

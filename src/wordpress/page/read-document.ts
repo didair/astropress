@@ -3,6 +3,7 @@ import type { AstroPressRequestContext } from '../context.js';
 import { hasIdentityCookies, hasPersonalCookies } from '../http/cookies.js';
 import type { WordPressDocument } from './document.js';
 import { fetchDocument, type DocumentResult } from './fetch-document.js';
+import { learnedPreloads } from '../http/learned-preloads.js';
 
 type StoredDocument =
   | { kind: 'public'; document: WordPressDocument; headers: Array<[string, string]> }
@@ -22,7 +23,12 @@ const trackingParameters = /^(utm_\w+|gclid|gbraid|wbraid|gad_\w+|fbclid|msclkid
 export async function readDocument(context: AstroPressRequestContext, path: string): Promise<DocumentResult> {
   const cache = sharedCache();
 
-  if (!cache || hasIdentityCookies(context.cookie, cacheSettings().bypassCookies)) {
+  // Without a shared cache, everything the page needs has to come from this request.
+  if (!cache) {
+    return fetchDocument(context, path, { preload: learnedPreloads(withoutTracking(path)) });
+  }
+
+  if (hasIdentityCookies(context.cookie, cacheSettings().bypassCookies)) {
     return fetchDocument(context, path);
   }
 
@@ -39,7 +45,7 @@ export async function readDocument(context: AstroPressRequestContext, path: stri
 
   let loaded: DocumentResult | undefined;
   const stored = await cache.remember<StoredDocument | null>(key, async () => {
-    loaded = await fetchDocument(context, sharedPath, { anonymous: true });
+    loaded = await fetchDocument(context, sharedPath, { anonymous: true, preload: learnedPreloads(sharedPath) });
     return toStored(loaded);
   }, { canShare: (value) => value !== null });
 
@@ -57,7 +63,7 @@ function toStored(result: DocumentResult): StoredDocument | null {
   if (!result.isPublic) return { kind: 'personal' };
   if (result.document.status !== 200) return null;
 
-  return { kind: 'public', document: result.document, headers: [...result.headers] };
+  return { kind: 'public', document: { ...result.document, cart: null }, headers: [...result.headers] };
 }
 
 function toResult({ document, headers }: Extract<StoredDocument, { kind: 'public' }>): DocumentResult {

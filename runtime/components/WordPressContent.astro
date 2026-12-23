@@ -1,0 +1,34 @@
+---
+import { parseBlockContent, type ContentPart } from 'astropress/wordpress';
+
+type BlockModule = {
+  default: any;
+};
+
+/** Content rendered by WordPress, such as `item.content.rendered`. */
+type Props = { html: string } | { parts: ContentPart[] };
+
+const components = import.meta.glob<BlockModule>('/src/blocks/**/render.astro');
+const names = import.meta.glob<string>('/src/blocks/**/block.json', { eager: true, import: 'name' });
+const directories = new Map(Object.entries(names).map(([file, name]) => [name, file.replace(/block\.json$/, '')]));
+
+const parts = await Promise.all(
+  ('parts' in Astro.props ? Astro.props.parts : parseBlockContent(Astro.props.html ?? '')).map(async (part) => (
+    typeof part === 'string' ? part : { ...part, Component: await loadComponent(part.name) }
+  )),
+);
+
+async function loadComponent(name: string) {
+  const load = components[`${directories.get(name)}render.astro`];
+  return load && (await load()).default;
+}
+---
+{parts.map((part) => {
+  if (typeof part === 'string') return <Fragment set:html={part} />;
+
+  const { Component } = part;
+  const inner = <Astro.self parts={part.parts} />;
+
+  // Without a component, what WordPress rendered for the block is still there.
+  return Component ? <Component {...part.attributes}>{inner}</Component> : inner;
+})}

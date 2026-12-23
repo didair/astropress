@@ -14,6 +14,8 @@ interface DiscoveredBlock {
   metadataFile: string;
   metadata: Record<string, unknown>;
   entries: AssetEntry[];
+  /** Rendered on the site by the `render.astro` next to its block.json. */
+  astro: boolean;
 }
 
 interface AssetEntry {
@@ -34,6 +36,7 @@ interface AssetsManifest {
     metadataFile: string;
     directory: string;
     entries: AssetEntry[];
+    astro: boolean;
   }>;
   plugins: AssetEntry[];
 }
@@ -58,7 +61,7 @@ export async function buildWordPressAssets(
 ) {
   const discovered = discoverAssets(config);
 
-  if (discovered.entries.length === 0) {
+  if (discovered.entries.length === 0 && discovered.blocks.length === 0) {
     return { blocks: [], plugins: [] };
   }
 
@@ -72,7 +75,7 @@ export async function buildWordPressAssets(
 export async function startWordPressAssetWatcher(config: LoadedAstroPressConfig): Promise<WordPressAssetWatcher | null> {
   const discovered = discoverAssets(config);
 
-  if (discovered.entries.length === 0) {
+  if (discovered.entries.length === 0 && discovered.blocks.length === 0) {
     return null;
   }
 
@@ -196,6 +199,7 @@ function writeAssetsManifest(
       metadataFile: relative(config.root, generatedBlockMetadataFile(outDir, block)),
       directory: relative(config.root, generatedBlockDirectory(outDir, block)),
       entries: block.entries.map((entry) => builtEntries.get(entry.id) ?? entry).map(relativeEntry(config.root)),
+      astro: block.astro,
     })),
     plugins: discovered.pluginEntries.map((entry) => builtEntries.get(entry.id) ?? entry).map(relativeEntry(config.root)),
   };
@@ -283,7 +287,7 @@ function discoverBlocks(config: LoadedAstroPressConfig): DiscoveredBlock[] {
         }));
     });
 
-    return { name, directory, metadataFile, metadata, entries };
+    return { name, directory, metadataFile, metadata, entries, astro: existsSync(join(directory, 'render.astro')) };
   });
 }
 

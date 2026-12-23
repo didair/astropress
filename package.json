@@ -11,9 +11,21 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./actions": {
+      "types": "./dist/actions/index.d.ts",
+      "import": "./dist/actions/index.js"
+    },
     "./astro": {
       "types": "./dist/astro.d.ts",
       "import": "./dist/astro.js"
+    },
+    "./collections": {
+      "types": "./dist/collections.d.ts",
+      "import": "./dist/collections.js"
+    },
+    "./components": {
+      "types": "./runtime/components/index.d.ts",
+      "import": "./runtime/components/index.js"
     },
     "./woocommerce": {
       "types": "./dist/woocommerce/index.d.ts",

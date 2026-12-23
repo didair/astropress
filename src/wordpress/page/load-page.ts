@@ -9,7 +9,8 @@ import { primeRest } from '../http/rest.js';
 import type { WpResolvedRoute } from '../model/routes.js';
 import type { WordPressDocument } from './document.js';
 import type { DocumentResult } from './fetch-document.js';
-import { readDocument } from './read-document.js';
+import { collectReads } from '../http/learned-preloads.js';
+import { readDocument, withoutTracking } from './read-document.js';
 
 const maxRedirects = 3;
 /** Response headers through which WordPress and its plugins control the page. */
@@ -23,9 +24,11 @@ const pages = new WeakMap<AstroPressRequestContext, { path: string; document: Wo
  */
 export async function loadWordPressPage(astro: AstroPressAstroLike): Promise<DocumentResult> {
   const context = getRequestContext(astro);
-  const result = await readDocument(context, pathOf(context.url));
+  const path = pathOf(context.url);
+  const result = await readDocument(context, path);
 
   if (result.kind === 'document') {
+    collectReads(context, withoutTracking(path));
     rememberPage(context, result.document);
     applyPageHeaders(context, result.headers);
   }

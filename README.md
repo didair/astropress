@@ -93,8 +93,6 @@ For this first production shape, WordPress owns media. AstroPress serves WordPre
 
 Set `ASTROPRESS_PHP_FPM_WORKERS` to a positive integer to change the PHP-FPM worker limit (default: `4`). Size this value for available memory and WordPress request cost. PHP-FPM and Nginx listen only inside the runtime. For a single-image deployment, install both in the image, run `astropress build` when the image is built, and use `astropress start` as the container command. Keep uploads on persistent storage. Set the eight standard WordPress auth key/salt environment variables to stable deployment secrets. Keys that are missing are generated once and stored in `.astropress/auth-keys.json`, which is lost when a container is replaced and then signs everyone out.
 
-For dynamic WooCommerce/cart/account pages, render with `renderWordPressPage({ cache: false })` and keep those routes uncached at any outer proxy/CDN layer.
-
 ## Folder structure
 
 ```txt
@@ -170,6 +168,14 @@ import { getLiveCollection, getLiveEntry } from 'astro:content';
 const route = await getLiveEntry('routes', { path: '/' });
 const posts = await getLiveCollection('posts', { page: 1, perPage: 10 });
 const menu = await getLiveEntry('menus', { location: 'primary' });
+```
+
+The collections are defined in `src/live.config.ts`. Add custom post types by name:
+
+```ts
+import { wordPressCollections } from 'astropress/collections';
+
+export const collections = wordPressCollections({ products: 'product' });
 ```
 
 After `npm run dev` or `npm run check`, collection names and filters should have TypeScript completion.
@@ -263,7 +269,9 @@ They then run together with the page, and `hooks.action('my_shop_banner')` retur
 
 Reads made at the same moment, such as `getProducts()` in several components, are combined into one WordPress request automatically. Repeated reads on a page are answered from memory. Prefer `Promise.all` over several `await`s in a row. Use `readRestBody('/wp/v2/...')` from `astropress/wordpress` instead of `fetch` for your own reads, so they are included. These reads are for public data: visitor cookies are not sent.
 
-When a page always needs certain data, send it along with the page from PHP. Templates do not change:
+AstroPress remembers what the templates of each page read, and asks WordPress to send it along with the page the next time. After its first visit, a page therefore needs one WordPress request.
+
+To have certain data there from the very first visit, add it in PHP. Templates do not change:
 
 ```php
 add_filter('astropress/preload', function (array $paths, ?array $route) {
@@ -318,6 +326,45 @@ Changes made directly in the database are not noticed until `ttl` has passed. Re
 
 `astropress start` also runs WordPress' scheduled tasks every minute, because cached visits do not trigger them.
 
+## WooCommerce
+
+`astropress/woocommerce` reads products, the cart, the customer and orders. No PHP is needed in the project.
+
+```astro
+---
+import { getCart, getOrderByKey, getProducts } from 'astropress/woocommerce';
+
+const [cart, popular] = await Promise.all([getCart(), getProducts({ orderby: 'popularity', perPage: 4 })]);
+---
+```
+
+All components can call `getCart()`: the cart is loaded once per page. Checkout and other pages that differ per visitor bring it along.
+
+Use `getOrderByKey({ id, key })` for confirmation and order status pages that guests reach without signing in. It returns `null` when the key is wrong. Fields that plugins store on orders are only returned when you ask for them: `meta: ['tracking_number']`.
+
+The checkout page is a normal page template. It also opens with an empty cart, so the template decides what to show. Return `true` from `woocommerce_checkout_redirect_empty_cart` to redirect visitors to the cart page instead.
+
+### Actions for the browser
+
+`astropress/actions` has ready-made [Astro actions](https://docs.astro.build/en/guides/actions/) for the cart, the customer's account and signing in. Add your own next to them:
+
+```ts
+// src/actions/index.ts
+import { account, authentication, cart } from 'astropress/actions';
+
+export const server = { account, authentication, cart };
+```
+
+```ts
+import { actions } from 'astro:actions';
+
+const { data: cart, error } = await actions.cart.addCartItem({ id: 12, quantity: 1 });
+```
+
+`error.message` contains the reason WordPress or WooCommerce gives, such as a product being sold out.
+
+Forms that other websites submit are refused. AstroPress compares them with the site's public address, so one build works on every domain. Set `security.checkOrigin` to `false` in `astro.config.mjs` to turn this off.
+
 ## Blocks and plugin assets
 
 AstroPress discovers block metadata from `src/blocks/**/block.json` and bundles WordPress-side JS/TS and optional CSS.
@@ -327,3 +374,32 @@ src/blocks/hero/block.json
 src/blocks/hero/edit.tsx
 src/blocks/hero/style.css # optional
 ```
+
+### Blocks rendered by Astro
+
+Place a `render.astro` next to `block.json` to render the block on the site with Astro. It receives the block's attributes as props, and inner blocks in its `<slot />`:
+
+```astro
+---
+// src/blocks/tips/render.astro
+import { getProducts } from 'astropress/woocommerce';
+
+const { heading, limit } = Astro.props;
+const products = await getProducts({ orderby: 'popularity', perPage: limit });
+---
+
+<h2>{heading}</h2>
+<ul>{products.map(({ name }) => <li>{name}</li>)}</ul>
+```
+
+Show content that may contain such blocks with `WordPressContent` instead of `set:html`:
+
+```astro
+---
+import { WordPressContent } from 'astropress/components';
+---
+
+<WordPressContent html={Astro.props.content} />
+```
+
+This works anywhere in the content, also inside blocks of plugins such as the WooCommerce checkout.

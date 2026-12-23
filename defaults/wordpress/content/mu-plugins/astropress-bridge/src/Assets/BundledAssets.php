@@ -26,6 +26,14 @@ final class BundledAssets
         }
     }
 
+    /** Names of the blocks a project renders with its own Astro component. */
+    public static function astroBlocks(): array
+    {
+        $blocks = array_filter(self::assetsManifest()['blocks'] ?? [], static fn (array $block): bool => ! empty($block['astro']));
+
+        return array_column($blocks, 'name');
+    }
+
     public static function blocks(): array
     {
         $manifest_file = defined('ASTROPRESS_ASSETS_MANIFEST') ? (string) ASTROPRESS_ASSETS_MANIFEST : '';

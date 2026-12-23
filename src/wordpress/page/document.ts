@@ -20,6 +20,12 @@ export interface WordPressPage {
   data: Record<string, unknown>;
 }
 
+export interface VisitorCart {
+  body: unknown;
+  /** Identifies the cart in later requests. */
+  token: string;
+}
+
 /** One WordPress request's answer for a URL. Produced by `PageDocument.php`. */
 export interface WordPressDocument extends WordPressPage {
   status: number;
@@ -27,6 +33,8 @@ export interface WordPressDocument extends WordPressPage {
   route: WpResolvedRoute | null;
   preload: PreloadedRestResponse[];
   auth: WpAuthContext;
+  /** The visitor's WooCommerce cart as the Store API returns it. Null when they have none. */
+  cart?: VisitorCart | null;
 }
 
 export function toWordPressPage(document: WordPressDocument): WordPressPage {

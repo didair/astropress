@@ -168,13 +168,17 @@ export async function loadAstroPressConfig(root = process.cwd()): Promise<Loaded
     userConfig = (loaded?.config ?? {}) as AstroPressConfig;
   }
 
+  const databaseAddress = parseDatabaseAddress(
+    userConfig.database?.host ?? env('WP_DB_HOST', '127.0.0.1'),
+    userConfig.database?.port ?? Number(env('WP_DB_PORT', '3306')),
+  );
+
   return {
     root,
     configFile,
     database: {
       driver: userConfig.database?.driver ?? env('WP_DB_DRIVER', 'mysql') as 'mysql' | 'mariadb',
-      host: userConfig.database?.host ?? env('WP_DB_HOST', '127.0.0.1'),
-      port: userConfig.database?.port ?? Number(env('WP_DB_PORT', '3306')),
+      ...databaseAddress,
       name: userConfig.database?.name ?? env('WP_DB_NAME', 'astropress'),
       user: userConfig.database?.user ?? env('WP_DB_USER', 'root'),
       password: userConfig.database?.password ?? env('WP_DB_PASSWORD', ''),
@@ -182,7 +186,7 @@ export async function loadAstroPressConfig(root = process.cwd()): Promise<Loaded
     },
     wordpress: {
       mode: userConfig.wordpress?.mode ?? 'local',
-      url: userConfig.wordpress?.url ?? 'http://localhost:3000',
+      url: userConfig.wordpress?.url ?? env('WP_URL', 'http://localhost:3000'),
       docroot: userConfig.wordpress?.docroot ?? 'wordpress/public',
       contentDir: userConfig.wordpress?.contentDir ?? 'wordpress/content',
       menus: userConfig.wordpress?.menus ?? {},
@@ -231,6 +235,12 @@ export async function loadAstroPressConfig(root = process.cwd()): Promise<Loaded
       entries: userConfig.plugins?.entries ?? [],
     },
   };
+}
+
+/** Like WordPress itself, accepts a host with its port, such as `db:3307`. */
+export function parseDatabaseAddress(address: string, defaultPort: number): { host: string; port: number } {
+  const [, host, port] = address.trim().match(/^([^:]+):(\d+)$/) ?? [];
+  return host ? { host, port: Number(port) } : { host: address.trim(), port: defaultPort };
 }
 
 function env(name: string, fallback: string): string {

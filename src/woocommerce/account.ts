@@ -8,6 +8,7 @@ import type {
   WooCustomerReviewInput,
   WooCustomerReviewQuery,
   WooOrder,
+  WooOrderLookup,
   WooOrderQuery,
   WooUpdateCustomerInput,
 } from './types.js';
@@ -35,6 +36,17 @@ export async function requireCustomer(input?: AstroPressAstroLike): Promise<WooC
 
 export function getCustomerOrders(query: WooOrderQuery = {}, input?: AstroPressAstroLike): Promise<WooOrder[]> {
   return postAccountAction('orders', { ...query }, input);
+}
+
+/**
+ * Finds an order by its key, for pages that guests reach from a link or after paying.
+ * Null when there is no such order or the key is wrong.
+ */
+export async function getOrderByKey(lookup: WooOrderLookup, input?: AstroPressAstroLike): Promise<WooOrder | null> {
+  if (!Number.isInteger(lookup.id) || lookup.id <= 0 || !lookup.key) return null;
+
+  const { order } = await postAccountAction<{ order: WooOrder | null }>('order', { ...lookup }, input);
+  return order;
 }
 
 export function getCurrentCustomerReviews(

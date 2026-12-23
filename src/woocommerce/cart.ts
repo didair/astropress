@@ -8,6 +8,8 @@ import {
 import { cartTokenCookie, hasPersonalCookies, isLoggedInCookie } from '../wordpress/http/cookies.js';
 import { getWordPressRequestBaseUrl } from '../wordpress/http/endpoint.js';
 import { readRestBody } from '../wordpress/http/rest.js';
+import { currentDocument } from '../wordpress/page/load-page.js';
+import { WooCommerceCartError } from './errors.js';
 import { storeApiPath } from './store-api.js';
 import type {
   WooAddCartItemOptions,
@@ -16,16 +18,27 @@ import type {
   WooUpdateCartItemOptions,
 } from './types.js';
 
+const cacheKey = 'woocommerce:cart';
+
 /**
  * The cart belongs to one visitor. Its requests carry cookies and tokens, so they are never
- * batched or cached. Visitors who have no cart yet all get the same empty one.
+ * batched or shared between visitors. Visitors who have no cart yet all get the same empty one.
+ *
+ * All components of a page can call this. The cart is loaded once, and pages that differ per
+ * visitor, such as checkout, already bring it along.
  */
 export async function getCart(input?: AstroPressAstroLike): Promise<WooCart> {
   const context = getRequestContext(input);
+  let cart = context.cache.get(cacheKey) as Promise<WooCart> | undefined;
 
-  return hasPersonalCookies(context.cookie) || context.wooCartToken
-    ? fetchCart(context)
-    : readRestBody<WooCart>(`${storeApiPath}/cart`);
+  if (!cart) {
+    cart = loadCart(context);
+    context.cache.set(cacheKey, cart);
+    // A failed read may be retried.
+    cart.catch(() => context.cache.delete(cacheKey));
+  }
+
+  return structuredClone(await cart);
 }
 
 export function addCartItem(options: WooAddCartItemOptions, input?: AstroPressAstroLike): Promise<WooCart> {
@@ -48,6 +61,30 @@ export function removeCartItem(options: WooRemoveCartItemOptions, input?: AstroP
   return changeCart('cart/remove-item', { ...options }, input);
 }
 
+/** Removes everything from the cart. */
+export async function clearCart(input?: AstroPressAstroLike): Promise<WooCart> {
+  const context = getRequestContext(input);
+
+  // Without a cart of their own, there is nothing to remove.
+  if (!hasPersonalCookies(context.cookie) && !context.wooCartToken) return getCart(input);
+
+  await sendCartChange(context, 'DELETE', 'cart/items');
+  return rememberCart(context, await fetchCart(context));
+}
+
+async function loadCart(context: AstroPressRequestContext): Promise<WooCart> {
+  const cart = currentDocument(context)?.cart;
+
+  if (cart) {
+    rememberCartToken(cart.token, context);
+    return cart.body as WooCart;
+  }
+
+  return hasPersonalCookies(context.cookie) || context.wooCartToken
+    ? fetchCart(context)
+    : readRestBody<WooCart>(`${storeApiPath}/cart`);
+}
+
 async function changeCart(path: string, body: Record<string, unknown>, input?: AstroPressAstroLike): Promise<WooCart> {
   const context = getRequestContext(input);
 
@@ -56,28 +93,58 @@ async function changeCart(path: string, body: Record<string, unknown>, input?: A
     await fetchCart(context);
   }
 
-  const response = await fetch(cartUrl(path), {
-    method: 'POST',
-    headers: { ...await cartHeaders(context), 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+  const response = await sendCartChange(context, 'POST', path, body);
+  return rememberCart(context, await response.json() as WooCart);
+}
+
+async function sendCartChange(
+  context: AstroPressRequestContext,
+  method: 'POST' | 'DELETE',
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<Response> {
+  const response = await requestCart(context, path, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : {},
+    body: body && JSON.stringify(body),
   });
 
-  if (response.ok) forwardResponseCookies(response, context);
-  return readCart(response, context);
+  forwardResponseCookies(response, context);
+  return response;
 }
 
 async function fetchCart(context: AstroPressRequestContext): Promise<WooCart> {
-  return readCart(await fetch(cartUrl('cart'), { headers: await cartHeaders(context) }), context);
+  const response = await requestCart(context, 'cart');
+  return response.json() as Promise<WooCart>;
 }
 
-async function readCart(response: Response, context: AstroPressRequestContext): Promise<WooCart> {
+async function requestCart(
+  context: AstroPressRequestContext,
+  path: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<Response> {
+  const response = await fetch(`${getWordPressRequestBaseUrl()}/wp-json${storeApiPath}/${path}`, {
+    ...init,
+    headers: { ...await cartHeaders(context), ...init.headers },
+  });
+
   if (!response.ok) {
-    const message = `WooCommerce cart request failed: ${response.status} ${response.statusText}`;
-    throw new Error(`${message} ${await response.text()}`.trim());
+    const error = await response.json().catch(() => ({})) as { code?: string; message?: string };
+    throw new WooCommerceCartError(
+      response.status,
+      error.code ?? 'cart_request_failed',
+      error.message ?? `WooCommerce cart request failed: ${response.status} ${response.statusText}`,
+    );
   }
 
   rememberCartToken(response.headers.get('cart-token'), context);
-  return response.json() as Promise<WooCart>;
+  return response;
+}
+
+/** Lets components that render after a change see the new cart. */
+function rememberCart(context: AstroPressRequestContext, cart: WooCart): WooCart {
+  context.cache.set(cacheKey, Promise.resolve(cart));
+  return structuredClone(cart);
 }
 
 /** Guests are identified by their cart token, and customers by their login and a nonce. */
@@ -102,8 +169,4 @@ function rememberCartToken(token: string | null, context: AstroPressRequestConte
   context.wooCartToken = token;
   context.responseHeaders.append('set-cookie', cookie);
   context.responseCookies.push(cookie);
-}
-
-function cartUrl(path: string): string {
-  return `${getWordPressRequestBaseUrl()}/wp-json${storeApiPath}/${path}`;
 }

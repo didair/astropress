@@ -8,7 +8,7 @@ import { createHooks } from '../src/wordpress/hooks.js';
 import { readRestBody } from '../src/wordpress/http/rest.js';
 import { loadWordPressPage } from '../src/wordpress/page/load-page.js';
 import { createTemplateContext, templateCandidates } from '../src/wordpress/templates.js';
-import { getCart } from '../src/woocommerce/index.js';
+import { addCartItem, clearCart, getCart, getOrderByKey, WooCommerceCartError } from '../src/woocommerce/index.js';
 
 const route = {
   found: true,
@@ -51,6 +51,14 @@ const wordpress = createServer(async (request, response) => {
     response.writeHead(301, { location: 'http://localhost:3000/about/' }).end();
   } else if (url.includes('/batch')) {
     response.end(JSON.stringify(body.paths.map((path: string) => ({ status: 200, headers: {}, body: { path } }))));
+  } else if (url.includes('internal_woocommerce')) {
+    response.end(JSON.stringify({ order: body.key === 'right' ? { id: body.id } : null }));
+  } else if (url.endsWith('/cart/add-item') && body.id === 404) {
+    response.writeHead(400).end(JSON.stringify({ code: 'sold_out', message: 'Sold out' }));
+  } else if (url.endsWith('/cart/add-item')) {
+    response.end(JSON.stringify({ items: [{ id: body.id }] }));
+  } else if (url.endsWith('/cart/items')) {
+    response.end('[]');
   } else if (url.endsWith('/cart')) {
     response.writeHead(200, { 'cart-token': 'token' }).end(JSON.stringify({ items: [] }));
   } else if (request.headers['x-astropress-render'] === 'hooks') {
@@ -58,8 +66,9 @@ const wordpress = createServer(async (request, response) => {
     response.end(JSON.stringify({ results: body.calls.map((call: any) => ({ rendered: call.hook, value: call.value })) }));
   } else {
     const found = url === '/about/';
+    const cart = request.headers.cookie?.includes('cart_token') ? { body: { items: [{ id: 5 }] }, token: 'renewed' } : null;
     response.writeHead(found ? 200 : 404, { 'x-astropress-document': '1', 'set-cookie': ['a=1', 'b=2'] });
-    response.end(JSON.stringify(found ? page : { ...page, route: null }));
+    response.end(JSON.stringify(found ? { ...page, cart } : { ...page, route: null }));
   }
 });
 
@@ -152,6 +161,70 @@ test('REST reads are batched without cookies, while the cart keeps them', async 
   assert.deepEqual(batch?.body.paths, ['/a', '/b']);
   assert.equal(batch?.headers.cookie, undefined);
   assert.equal(cart?.headers.cookie, 'astropress_woocommerce_cart_token=x');
+});
+
+const cartCookie = 'astropress_woocommerce_cart_token=x';
+
+test('the cart that came with the page needs no request', async () => {
+  await visit('/about/', async (astro) => {
+    await loadWordPressPage(astro);
+    const [first, second] = await Promise.all([getCart(), getCart()]);
+
+    assert.equal(first.items[0]?.id, 5);
+    first.items.length = 0;
+    assert.equal(second.items.length, 1);
+    assert.match(astro.response.headers.get('set-cookie') ?? '', /cart_token=renewed/);
+  }, cartCookie);
+
+  assert.equal(requests.length, 1);
+});
+
+test('the cart is loaded once, and again known after a change', async () => {
+  await visit('/other/', async () => {
+    await Promise.all([getCart(), getCart()]);
+    assert.equal(requests.length, 1);
+
+    await addCartItem({ id: 9 });
+    assert.equal((await getCart()).items[0]?.id, 9);
+    assert.equal(requests.length, 2);
+
+    await clearCart();
+    assert.deepEqual((await getCart()).items, []);
+    assert.equal(requests.find(({ url }) => url.endsWith('/cart/items'))?.method, 'DELETE');
+  }, cartCookie);
+});
+
+test('cart errors keep the reason WooCommerce gives', async () => {
+  await visit('/other/', () => assert.rejects(addCartItem({ id: 404 }), (error) => (
+    error instanceof WooCommerceCartError && error.code === 'sold_out' && error.message === 'Sold out'
+  )), cartCookie);
+});
+
+test('orders are found with the right key only', async () => {
+  await visit('/other/', async () => {
+    assert.equal((await getOrderByKey({ id: 1, key: 'right' }))?.id, 1);
+    assert.equal(await getOrderByKey({ id: 1, key: 'wrong' }), null);
+    assert.equal(await getOrderByKey({ id: Number('x'), key: 'right' }), null);
+  });
+
+  assert.equal(requests.length, 2);
+});
+
+test('what the templates read is requested with the page the next time', async () => {
+  const render = (...paths: string[]) => visit('/about/?utm_source=x', async (astro) => {
+    await loadWordPressPage(astro);
+    await Promise.all(paths.map((path) => readRestBody(path)));
+  });
+  const preload = () => JSON.parse(String(requests.find(({ url }) => url.startsWith('/about/'))?.headers['x-astropress-preload'] ?? '[]'));
+
+  await render('/a?z=1&b=2', '/c');
+  requests = [];
+  await render('/c');
+  assert.deepEqual(preload(), ['/a?b=2&z=1', '/c']);
+
+  requests = [];
+  await render('/c');
+  assert.deepEqual(preload(), ['/c']);
 });
 
 test('templates follow the WordPress hierarchy', () => {
