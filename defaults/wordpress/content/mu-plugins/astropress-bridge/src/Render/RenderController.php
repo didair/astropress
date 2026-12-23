@@ -29,7 +29,7 @@ final class RenderController
             return;
         }
 
-        add_action('init', CartSession::restore(...), 0);
+        add_action('init', CartSession::handOverToCustomer(...), 0);
         add_filter('request', SearchPath::normalize(...));
         add_filter('redirect_canonical', self::keepSlashVariants(...), 10, 2);
         add_filter(

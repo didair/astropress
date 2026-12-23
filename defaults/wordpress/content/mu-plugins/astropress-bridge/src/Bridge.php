@@ -11,6 +11,7 @@ use AstroPress\Bridge\Render\RenderController;
 use AstroPress\Bridge\Rest\Routes;
 use AstroPress\Bridge\Theme\PlaceholderTheme;
 use AstroPress\Bridge\WooCommerce\AccountController;
+use AstroPress\Bridge\WooCommerce\CartSession;
 
 /** Composition root: the only place that connects bridge classes to WordPress hooks. */
 final class Bridge
@@ -22,6 +23,7 @@ final class Bridge
         self::registerEndpoints();
         RenderController::register();
         ContentVersion::register();
+        CartSession::register();
     }
 
     private static function registerTheme(): void

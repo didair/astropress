@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import net from 'node:net';
 import { promisify } from 'node:util';
 import type { LoadedAstroPressConfig } from '../config.js';
+import { removeStalePreviewLock } from './astro-lock.js';
 import { spawnManaged, type ManagedProcess } from './process.js';
 
 const execFileAsync = promisify(execFile);
@@ -64,6 +65,8 @@ export async function startAstroServer(config: LoadedAstroPressConfig): Promise<
 
 export async function startAstroPreviewServer(config: LoadedAstroPressConfig): Promise<ManagedProcess> {
   const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  await removeStalePreviewLock(config.root);
+
   const preview = spawnManaged(
     'astro',
     npx,
