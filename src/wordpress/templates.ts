@@ -1,4 +1,6 @@
-import type { WpContentItem, WpResolvedRoute } from './client.js';
+import type { WpContentItem } from './model/content.js';
+import type { WpResolvedRoute } from './model/routes.js';
+import type { WordPressPage } from './page/document.js';
 import type { AstroComponentFactory } from 'astro/runtime/server/index.js';
 
 type PageRoute = Extract<WpResolvedRoute, { kind: 'page' }>;
@@ -69,11 +71,6 @@ export interface TemplateRouteInfo {
   path: string;
   matched: boolean;
   kind: TemplateContext['kind'] | '404';
-  liveCollection: {
-    collection: string;
-    entryId: string;
-    cacheHint: unknown;
-  } | null;
   postType: string | null;
   slug: string | null;
   page: number | null;
@@ -85,11 +82,14 @@ export interface TemplateRouteInfo {
 
 export interface LayoutTemplateProps {
   title?: string;
+  wp?: WordPressPage;
   toolbarRouteInfo?: TemplateRouteInfo | null;
 }
 
 export interface TemplateRuntimeProps {
   Layout: AstroComponentFactory;
+  /** What WordPress and its plugins add around the content. */
+  wp: WordPressPage;
   toolbarRouteInfo: TemplateRouteInfo | null;
 }
 

@@ -1,161 +1,35 @@
+import { AstroPressAuthActionError, AstroPressAuthRequiredError } from './auth-errors.js';
 import {
   forwardResponseCookies,
   getRequestContext,
   type AstroPressAstroLike,
   type AstroPressRequestContext,
 } from './context.js';
-import { getWordPressBaseUrl } from './client.js';
+import { isLoggedInCookie } from './http/cookies.js';
+import { internalHeaders, requireInternalEndpoint } from './http/endpoint.js';
+import type {
+  AuthContextOptions,
+  WpAuthContext,
+  WpAuthMessageResult,
+  WpCurrentUser,
+  WpNonce,
+  WpPasswordCredentials,
+  WpPasswordReset,
+  WpPasswordResetRequest,
+  WpUserRegistration,
+  WpUserRegistrationResult,
+} from './model/auth.js';
 
-export interface WpCurrentUser {
-  id: number;
-  username: string;
-  email: string;
-  name: string;
-  displayName: string;
-  firstName: string;
-  lastName: string;
-  roles: string[];
-  capabilities: string[];
-  avatarUrls: Record<string, string>;
-}
-
-export interface WpNonce {
-  action: string;
-  value: string;
-}
-
-export interface WpAuthContext {
-  loggedIn: boolean;
-  user: WpCurrentUser | null;
-  nonce: WpNonce;
-  restNonce: string;
-  loginUrl: string;
-  logoutUrl: string;
-  lostPasswordUrl: string;
-  registerUrl: string;
-  woocommerce?: WpWooCommerceAuthContext | null;
-}
-
-export interface WpWooCommerceCustomerAddress {
-  firstName?: string;
-  lastName?: string;
-  company?: string;
-  address1?: string;
-  address2?: string;
-  city?: string;
-  postcode?: string;
-  country?: string;
-  state?: string;
-  email?: string;
-  phone?: string;
-  [key: string]: unknown;
-}
-
-export interface WpWooCommerceCustomer {
-  id: number;
-  username?: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  displayName: string;
-  dateCreated?: string | null;
-  dateModified?: string | null;
-  isPayingCustomer?: boolean;
-  avatarUrl?: string;
-  billing: WpWooCommerceCustomerAddress;
-  shipping: WpWooCommerceCustomerAddress;
-}
-
-export interface WpWooCommerceAuthContext {
-  active: boolean;
-  customer: WpWooCommerceCustomer | null;
-  myAccountUrl: string;
-  cartUrl: string;
-  checkoutUrl: string;
-  storeApiNonce: string;
-}
-
-export interface AuthContextOptions {
-  action?: string;
-  redirectTo?: string;
-}
-
-export interface WpPasswordCredentials {
-  email?: string;
-  username?: string;
-  login?: string;
-  password: string;
-  remember?: boolean;
-  redirectTo?: string;
-}
-
-export interface WpPasswordResetRequest {
-  email?: string;
-  username?: string;
-  login?: string;
-}
-
-export interface WpPasswordReset {
-  login: string;
-  key: string;
-  password: string;
-}
-
-export interface WpUserRegistration {
-  email: string;
-  password: string;
-  username?: string;
-  firstName?: string;
-  lastName?: string;
-  displayName?: string;
-  remember?: boolean;
-  signIn?: boolean;
-  redirectTo?: string;
-}
-
-export interface WpUserRegistrationResult {
-  ok: true;
-  user: WpCurrentUser;
-  auth: WpAuthContext;
-}
-
-export interface WpAuthMessageResult {
-  ok: true;
-  message: string;
-}
-
-export class AstroPressAuthRequiredError extends Error {
-  loginUrl: string;
-  response: Response;
-
-  constructor(loginUrl: string) {
-    super(`Authentication required. Redirect the request to ${loginUrl}.`);
-    this.name = 'AstroPressAuthRequiredError';
-    this.loginUrl = loginUrl;
-    this.response = Response.redirect(loginUrl, 302);
-  }
-}
-
-export class AstroPressAuthActionError extends Error {
-  status: number;
-  code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.name = 'AstroPressAuthActionError';
-    this.status = status;
-    this.code = code;
-  }
-}
+const defaultAction = 'wp_rest';
 
 export async function getAuthContext(
   input?: AstroPressAstroLike | AuthContextOptions,
   options: AuthContextOptions = {},
 ): Promise<WpAuthContext> {
   const { context, authOptions } = resolveAuthInput(input, options);
-  const action = authOptions.action ?? 'wp_rest';
+  const action = authOptions.action ?? defaultAction;
   const redirectTo = authOptions.redirectTo ?? context.url.pathname;
-  const cacheKey = `wordpress:auth:${action}:${redirectTo}`;
+  const cacheKey = authCacheKey(action, redirectTo);
   const cached = context.cache.get(cacheKey);
 
   if (cached) {
@@ -167,12 +41,14 @@ export async function getAuthContext(
   return auth;
 }
 
+/** Visitors without a login cookie are answered without asking WordPress. */
 export async function getCurrentUser(input?: AstroPressAstroLike | AuthContextOptions): Promise<WpCurrentUser | null> {
+  if (!hasLoginCookie(input)) return null;
   return getAuthContext(input).then((auth) => auth.user);
 }
 
 export async function isLoggedIn(input?: AstroPressAstroLike | AuthContextOptions): Promise<boolean> {
-  return getAuthContext(input).then((auth) => auth.loggedIn);
+  return hasLoginCookie(input) && getAuthContext(input).then((auth) => auth.loggedIn);
 }
 
 export async function requireUser(input?: AstroPressAstroLike | AuthContextOptions): Promise<WpCurrentUser> {
@@ -219,7 +95,7 @@ export async function signInWithPassword(
   });
 
   context.cache.clear();
-  context.cache.set(`wordpress:auth:wp_rest:${credentials.redirectTo ?? context.url.pathname}`, auth);
+  context.cache.set(authCacheKey(defaultAction, credentials.redirectTo ?? context.url.pathname), auth);
   return auth;
 }
 
@@ -237,7 +113,7 @@ export async function registerUser(
   });
 
   context.cache.clear();
-  context.cache.set(`wordpress:auth:wp_rest:${registration.redirectTo ?? context.url.pathname}`, result.auth);
+  context.cache.set(authCacheKey(defaultAction, registration.redirectTo ?? context.url.pathname), result.auth);
   return result;
 }
 
@@ -250,7 +126,7 @@ export async function signOut(input?: AstroPressAstroLike): Promise<WpAuthContex
   });
 
   context.cache.clear();
-  context.cache.set(`wordpress:auth:wp_rest:${context.url.pathname}`, auth);
+  primeAuthContext(context, auth);
   return auth;
 }
 
@@ -291,101 +167,75 @@ function resolveAuthInput(input: AstroPressAstroLike | AuthContextOptions | unde
   };
 }
 
+function hasLoginCookie(input?: AstroPressAstroLike | AuthContextOptions): boolean {
+  return isLoggedInCookie(resolveAuthInput(input, {}).context.cookie);
+}
+
 function isAstroLike(input: unknown): input is AstroPressAstroLike {
   return Boolean(input && typeof input === 'object' && 'request' in input);
 }
 
-async function fetchAuthContext(context: AstroPressRequestContext, action: string, redirectTo: string) {
-  const phpUrl = process.env.ASTROPRESS_PHP_URL;
-  const secret = process.env.ASTROPRESS_INTERNAL_SECRET;
-
-  if (!phpUrl || !secret) {
-    throw new Error('WordPress auth helpers are only available during AstroPress SSR. Start the site with `astropress dev`.');
-  }
-
-  const url = new URL(`${phpUrl.replace(/\/$/, '')}/index.php`);
-  url.searchParams.set('astropress_internal_auth', '1');
-  url.searchParams.set('action', action);
-  url.searchParams.set('redirect_to', new URL(redirectTo, context.url).toString());
-
-  const response = await fetch(url, {
-    headers: authRequestHeaders(context, secret),
-  });
-
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(`WordPress auth context failed: ${response.status} ${message}`);
-  }
-
-  return response.json() as Promise<WpAuthContext>;
+/** Stores the auth context that arrived with the page, for the page's own URL. */
+export function primeAuthContext(context: AstroPressRequestContext, auth: WpAuthContext): void {
+  context.cache.set(authCacheKey(defaultAction, context.url.pathname), auth);
 }
 
-async function postAuthAction<T>(context: AstroPressRequestContext, action: string, body: Record<string, unknown>): Promise<T> {
-  const phpUrl = process.env.ASTROPRESS_PHP_URL;
-  const secret = process.env.ASTROPRESS_INTERNAL_SECRET;
-
-  if (!phpUrl || !secret) {
-    throw new Error('WordPress auth helpers are only available during AstroPress SSR. Start the site with `astropress dev`.');
-  }
-
-  const response = await fetch(`${phpUrl.replace(/\/$/, '')}/index.php?astropress_internal_auth_action=1`, {
-    method: 'POST',
-    headers: {
-      ...authRequestHeaders(context, secret),
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({ action, ...body }),
-  });
-
-  if (!response.ok) {
-    const payload = await readAuthActionError(response);
-    throw new AstroPressAuthActionError(response.status, payload.code, payload.message);
-  }
-
-  forwardResponseCookies(response, context);
-  return response.json() as Promise<T>;
-}
-
-async function readAuthActionError(response: Response) {
-  try {
-    const payload = await response.json() as { code?: string; message?: string };
-    return {
-      code: payload.code ?? 'auth_action_failed',
-      message: payload.message ?? `WordPress auth action failed: ${response.status} ${response.statusText}`,
-    };
-  } catch {
-    return {
-      code: 'auth_action_failed',
-      message: `WordPress auth action failed: ${response.status} ${response.statusText}`,
-    };
-  }
-}
-
-export function authRequestHeaders(context: AstroPressRequestContext, secret: string): HeadersInit {
-  const headers: Record<string, string> = {
-    'x-astropress-internal-secret': secret,
-  };
+export function authRequestHeaders(context: AstroPressRequestContext, secret: string): Record<string, string> {
+  const headers = internalHeaders(secret);
 
   if (context.cookie) {
     headers.cookie = context.cookie;
   }
 
-  const publicUrl = process.env.ASTROPRESS_PUBLIC_URL ?? getWordPressBaseUrl();
+  return headers;
+}
 
-  if (publicUrl) {
-    const url = new URL(publicUrl);
-    headers.host = url.host;
-    headers['x-forwarded-host'] = url.host;
-    headers['x-forwarded-proto'] = url.protocol.replace(':', '');
+function authCacheKey(action: string, redirectTo: string): string {
+  return `wordpress:auth:${action}:${redirectTo}`;
+}
 
-    if (url.port) {
-      headers['x-forwarded-port'] = url.port;
-    }
+async function fetchAuthContext(context: AstroPressRequestContext, action: string, redirectTo: string) {
+  const { origin, secret } = requireInternalEndpoint();
+  const url = new URL(`${origin}/index.php`);
+  url.searchParams.set('astropress_internal_auth', '1');
+  url.searchParams.set('action', action);
+  url.searchParams.set('redirect_to', new URL(redirectTo, context.url).toString());
 
-    if (url.protocol === 'https:') {
-      headers['x-forwarded-ssl'] = 'on';
-    }
+  const response = await fetch(url, { headers: authRequestHeaders(context, secret) });
+
+  if (!response.ok) {
+    throw new Error(`WordPress auth context failed: ${response.status} ${await response.text()}`);
   }
 
-  return headers;
+  return response.json() as Promise<WpAuthContext>;
+}
+
+function postAuthAction<T>(context: AstroPressRequestContext, action: string, body: Record<string, unknown>): Promise<T> {
+  return postInternalAction<T>(context, 'astropress_internal_auth_action', { action, ...body });
+}
+
+/** Performs an action as the current visitor and passes on the cookies WordPress sets. */
+export async function postInternalAction<T>(
+  context: AstroPressRequestContext,
+  endpoint: 'astropress_internal_auth_action' | 'astropress_internal_woocommerce',
+  body: Record<string, unknown>,
+): Promise<T> {
+  const { origin, secret } = requireInternalEndpoint();
+  const response = await fetch(`${origin}/index.php?${endpoint}=1`, {
+    method: 'POST',
+    headers: { ...authRequestHeaders(context, secret), 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { code?: string; message?: string };
+    throw new AstroPressAuthActionError(
+      response.status,
+      error.code ?? 'action_failed',
+      error.message ?? `WordPress action failed: ${response.status} ${response.statusText}`,
+    );
+  }
+
+  forwardResponseCookies(response, context);
+  return response.json() as Promise<T>;
 }

@@ -41,7 +41,7 @@ export async function runDoctorChecks(config: LoadedAstroPressConfig, options: {
   checks.push(fileCheck(config.root, `${config.wordpress.docroot}/wp-settings.php`, 'Composer-installed WordPress core'));
   checks.push(fileCheck(config.root, `${config.wordpress.docroot}/wp-config.php`, 'Generated wp-config.php'));
   checks.push(fileCheck(config.root, `${config.wordpress.contentDir}/mu-plugins/astropress-bridge.php`, 'AstroPress bridge mu-plugin'));
-  checks.push(fileCheck(config.root, `${config.wordpress.contentDir}/mu-plugins/astropress-bridge/class-bridge.php`, 'AstroPress bridge classes'));
+  checks.push(fileCheck(config.root, `${config.wordpress.contentDir}/mu-plugins/astropress-bridge/src/Bridge.php`, 'AstroPress bridge classes'));
   checks.push(fileCheck(config.root, `${config.wordpress.contentDir}/themes/astropress/style.css`, 'AstroPress placeholder theme'));
   checks.push(wordPressAssetsCheck(config));
   checks.push(templateDirectoryCheck(config));

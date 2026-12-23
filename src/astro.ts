@@ -99,7 +99,7 @@ function isSourceIntegration() {
 function sourceAliases() {
   return [
     alias('astropress/wordpress', './wordpress/index.ts'),
-    alias('astropress/woocommerce', './woocommerce.ts'),
+    alias('astropress/woocommerce', './woocommerce/index.ts'),
     alias('astropress/astro', './astro.ts'),
     alias('astropress', './index.ts'),
   ];

@@ -8,6 +8,17 @@ type HookCacheConfig = boolean | {
   ttl?: number;
 };
 
+export interface CacheConfig {
+  /** Seconds until content is loaded again. Changes in WordPress are visible immediately. */
+  ttl?: number;
+  /** Seconds after `ttl` in which old content is served while it is loaded again. */
+  staleFor?: number;
+  /** Memory limit in megabytes. */
+  maxSize?: number;
+  /** Beginnings of cookie names whose visitors never share content, such as `pll_language`. */
+  bypassCookies?: string[];
+}
+
 export interface AstroPressConfig {
   database?: {
     driver?: 'mysql' | 'mariadb';
@@ -30,8 +41,12 @@ export interface AstroPressConfig {
     routes?: {
       wordpress?: string[];
     };
+    /** Shares WordPress content between visitors in production. Set to false to turn it off. */
+    cache?: false | CacheConfig;
     hooks?: {
       cache?: HookCacheConfig;
+      /** Actions to run together with the page, so `hooks.action()` needs no extra request. */
+      capture?: string[];
     };
   };
   composer?: {
@@ -85,11 +100,13 @@ export interface LoadedAstroPressConfig {
     routes: {
       wordpress: string[];
     };
+    cache: Required<CacheConfig> & { enabled: boolean };
     hooks: {
       cache: {
         enabled: boolean;
         ttl: number;
       };
+      capture: string[];
     };
   };
   composer: {
@@ -175,8 +192,17 @@ export async function loadAstroPressConfig(root = process.cwd()): Promise<Loaded
       routes: {
         wordpress: userConfig.wordpress?.routes?.wordpress ?? [],
       },
+      cache: {
+        enabled: userConfig.wordpress?.cache !== false,
+        ttl: 300,
+        staleFor: 3600,
+        maxSize: 128,
+        bypassCookies: [],
+        ...(userConfig.wordpress?.cache || {}),
+      },
       hooks: {
         cache: normalizeHookCache(userConfig.wordpress?.hooks?.cache),
+        capture: userConfig.wordpress?.hooks?.capture ?? [],
       },
     },
     composer: {

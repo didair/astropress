@@ -3,11 +3,6 @@ import { defineToolbarApp } from 'astro/toolbar';
 interface AstroPressRouteInfo {
   candidateTemplates: string[];
   kind: string;
-  liveCollection: {
-    collection: string;
-    entryId: string;
-    cacheHint: unknown;
-  } | null;
   matched: boolean;
   page: number | null;
   path: string;
@@ -130,7 +125,6 @@ function renderInfo(info: AstroPressRouteInfo) {
       ${row('URL path', info.path)}
       ${row('Selected template', info.template ?? 'No template matched')}
       ${row('Template source', info.templateSource ?? '—')}
-      ${row('Live collection', info.liveCollection ? `${info.liveCollection.collection} → ${info.liveCollection.entryId}` : '—')}
       ${row('Post type', info.postType ?? '—')}
       ${row('Slug', info.slug ?? '—')}
       ${row('Pagination', paginationLabel(info))}

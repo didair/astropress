@@ -1,5 +1,5 @@
 import { defineLiveCollection } from 'astro/content/config';
-import { wpMenuLoader, wpPostTypeLoader, wpRouteLoader } from './content.js';
+import { wpMenuLoader, wpPostTypeLoader, wpRouteLoader } from './wordpress/loaders.js';
 import { wpContentItemSchema, wpMenuSchema, wpResolvedRouteSchema } from './wordpress/schemas.js';
 
 export const collections = {

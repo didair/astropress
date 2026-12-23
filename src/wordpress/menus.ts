@@ -1,4 +1,4 @@
-import { getWordPressRequestBaseUrl } from './client.js';
+import { readRestBody } from './http/rest.js';
 
 export interface WpMenuItem {
   id: number;
@@ -25,14 +25,8 @@ export interface WpMenusPayload {
   menus: WpMenu[];
 }
 
-export async function getMenus(): Promise<WpMenusPayload> {
-  const response = await fetch(`${getWordPressRequestBaseUrl()}/wp-json/astropress/v1/menus`);
-
-  if (!response.ok) {
-    throw new Error(`Could not fetch WordPress menus: ${response.status} ${response.statusText}`);
-  }
-
-  return response.json() as Promise<WpMenusPayload>;
+export function getMenus(): Promise<WpMenusPayload> {
+  return readRestBody<WpMenusPayload>('/astropress/v1/menus');
 }
 
 export async function getMenuByLocation(location: string): Promise<WpMenu | null> {

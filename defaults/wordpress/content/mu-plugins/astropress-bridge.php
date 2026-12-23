@@ -1,18 +1,11 @@
 <?php
 /**
  * Plugin Name: AstroPress Bridge
- * Description: Development bridge between WordPress and AstroPress.
+ * Description: Lets Astro act as the theme of this WordPress site.
  */
 
-const ASTROPRESS_THEME = 'astropress';
+declare(strict_types=1);
 
-$astropress_bridge_dir = __DIR__ . '/astropress-bridge';
+require_once __DIR__ . '/astropress-bridge/autoload.php';
 
-require_once $astropress_bridge_dir . '/class-bridge.php';
-require_once $astropress_bridge_dir . '/class-rest.php';
-require_once $astropress_bridge_dir . '/class-theme.php';
-require_once $astropress_bridge_dir . '/class-internal.php';
-require_once $astropress_bridge_dir . '/class-assets.php';
-require_once $astropress_bridge_dir . '/class-content.php';
-
-AstroPress_Bridge::boot();
+AstroPress\Bridge\Bridge::boot();

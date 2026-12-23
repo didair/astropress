@@ -1,5 +1,11 @@
+import { cacheSettings, sharedCache } from './cache/shared-cache.js';
+import { getOptionalRequestContext, getRequestContext, type AstroPressRequestContext } from './context.js';
+import { hasIdentityCookies, hasPersonalCookies } from './http/cookies.js';
+import { RequestBatcher } from './http/request-batcher.js';
+import type { WordPressDocument } from './page/document.js';
+import { requestHooks } from './page/fetch-document.js';
+import { currentDocument } from './page/load-page.js';
 import type { TemplateContext } from './templates.js';
-import { getOptionalRequestContext } from './context.js';
 
 export interface HookRenderResult {
   hook: string;
@@ -29,19 +35,21 @@ export interface Hooks {
   filter: <T = unknown>(hook: string, value: T, options?: HookOptions) => Promise<HookFilterResult<T>>;
 }
 
-interface InternalHookResponse<T = unknown> {
-  hook: string;
+export interface HookCall {
   type: 'action' | 'filter';
-  rendered?: string;
-  value?: T;
+  hook: string;
+  value?: unknown;
+  args: unknown[];
 }
 
-interface CacheEntry<T> {
-  expiresAt: number;
-  value: T;
+export interface HookOutput {
+  rendered: string;
+  value?: unknown;
 }
 
-const cache = new Map<string, CacheEntry<HookRenderResult | HookFilterResult>>();
+type HookBatcher = RequestBatcher<HookCall, HookOutput>;
+
+const batchers = new WeakMap<AstroPressRequestContext, Map<string, HookBatcher>>();
 
 export function createHooks(context: TemplateContext): Hooks {
   return {
@@ -50,34 +58,29 @@ export function createHooks(context: TemplateContext): Hooks {
   };
 }
 
+/**
+ * Renders a WordPress action for a page.
+ *
+ * `wp_head`, `wp_body_open`, `wp_footer` and the actions in `wordpress.hooks.capture` were
+ * already rendered with the page. Other actions run in one extra WordPress request, which is
+ * shared by all hooks called at the same moment.
+ */
 export async function renderAction(
   context: TemplateContext,
   hook: string,
   options: HookOptions = {},
 ): Promise<HookRenderResult> {
-  const cacheKey = createCacheKey('action', hook, context, undefined, options.args);
-  const cached = readCache<HookRenderResult>(cacheKey, options);
+  const args = options.args ?? [];
+  const cacheKey = createCacheKey('action', hook, context, undefined, args);
+  const document = currentDocument(getOptionalRequestContext(), context.path);
+  const captured = document && args.length === 0 ? capturedAction(document, hook) : undefined;
 
-  if (cached) {
-    return { ...cached, cached: true };
+  if (captured !== undefined) {
+    return { hook, type: 'action', rendered: captured, cached: false, cacheKey };
   }
 
-  const response = await callWordPressHook<string>({
-    type: 'action',
-    hook,
-    context,
-    args: options.args ?? [],
-  });
-  const result: HookRenderResult = {
-    hook,
-    type: 'action',
-    rendered: response.rendered ?? '',
-    cached: false,
-    cacheKey,
-  };
-
-  writeCache(cacheKey, result, options);
-  return result;
+  const { output, cached } = await runHook(context, { type: 'action', hook, args }, cacheKey, options);
+  return { hook, type: 'action', rendered: output.rendered, cached, cacheKey };
 }
 
 export async function applyFilter<T = unknown>(
@@ -86,89 +89,81 @@ export async function applyFilter<T = unknown>(
   value: T,
   options: HookOptions = {},
 ): Promise<HookFilterResult<T>> {
-  const cacheKey = createCacheKey('filter', hook, context, value, options.args);
-  const cached = readCache<HookFilterResult<T>>(cacheKey, options);
+  const args = options.args ?? [];
+  const cacheKey = createCacheKey('filter', hook, context, value, args);
+  const { output, cached } = await runHook(context, { type: 'filter', hook, value, args }, cacheKey, options);
 
-  if (cached) {
-    return { ...cached, cached: true };
-  }
-
-  const response = await callWordPressHook<T>({
-    type: 'filter',
-    hook,
-    context,
-    value,
-    args: options.args ?? [],
-  });
-  const result: HookFilterResult<T> = {
-    hook,
-    type: 'filter',
-    value: (response.value ?? value) as T,
-    rendered: response.rendered ?? String(response.value ?? ''),
-    cached: false,
-    cacheKey,
-  };
-
-  writeCache(cacheKey, result, options);
-  return result;
+  return { hook, type: 'filter', value: (output.value ?? value) as T, rendered: output.rendered, cached, cacheKey };
 }
 
-async function callWordPressHook<T>(body: {
-  type: 'action' | 'filter';
-  hook: string;
-  context: TemplateContext;
-  value?: unknown;
-  args: unknown[];
-}) {
-  const phpUrl = process.env.ASTROPRESS_PHP_URL;
-  const secret = process.env.ASTROPRESS_INTERNAL_SECRET;
-
-  if (!phpUrl || !secret) {
-    throw new Error('WordPress hooks are only available during AstroPress SSR. Start the site with `astropress dev`.');
+export function capturedAction(document: WordPressDocument, hook: string): string | undefined {
+  switch (hook) {
+    case 'wp_head':
+      return document.head;
+    case 'wp_body_open':
+      return document.bodyOpen;
+    case 'wp_footer':
+      return document.footer;
+    default:
+      return Object.hasOwn(document.hooks, hook) ? document.hooks[hook] : undefined;
   }
-
-  const response = await fetch(`${phpUrl.replace(/\/$/, '')}/index.php?astropress_internal_hook=1`, {
-    method: 'POST',
-    headers: hookRequestHeaders(secret),
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(`WordPress hook "${body.hook}" failed: ${response.status} ${message}`);
-  }
-
-  return response.json() as Promise<InternalHookResponse<T>>;
 }
 
-function hookRequestHeaders(secret: string) {
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    'x-astropress-internal-secret': secret,
+async function runHook(context: TemplateContext, call: HookCall, cacheKey: string, options: HookOptions) {
+  const request = getRequestContext();
+  const cache = mayCache(options, request) ? sharedCache() : null;
+  let cached = true;
+  const load = () => {
+    cached = false;
+    return batcherFor(request, context.path || '/').load(call);
   };
-  const context = getOptionalRequestContext();
 
-  if (context?.cookie) {
-    headers.cookie = context.cookie;
+  const output = cache
+    ? await cache.remember(`hook:${cacheKey}`, load, { canShare: () => true, ttl: options.ttl ?? defaultTtl() })
+    : await load();
+
+  return { output, cached };
+}
+
+function defaultTtl(): number | undefined {
+  return process.env.ASTROPRESS_HOOKS_CACHE_TTL ? Number(process.env.ASTROPRESS_HOOKS_CACHE_TTL) : undefined;
+}
+
+function batcherFor(request: AstroPressRequestContext, path: string): HookBatcher {
+  const byPath = batchers.get(request) ?? new Map<string, HookBatcher>();
+  batchers.set(request, byPath);
+
+  let batcher = byPath.get(path);
+
+  if (!batcher) {
+    batcher = new RequestBatcher({
+      dispatch: (calls) => fetchHooks(request, path, calls),
+      keyOf: (call) => JSON.stringify(call),
+    });
+    byPath.set(path, batcher);
   }
 
-  const publicUrl = process.env.ASTROPRESS_PUBLIC_URL;
+  return batcher;
+}
 
-  if (publicUrl) {
-    const url = new URL(publicUrl);
-    headers['x-forwarded-host'] = url.host;
-    headers['x-forwarded-proto'] = url.protocol.replace(':', '');
+export async function fetchHooks(request: AstroPressRequestContext, path: string, calls: HookCall[]): Promise<HookOutput[]> {
+  const response = await requestHooks(request, path, calls);
 
-    if (url.port) {
-      headers['x-forwarded-port'] = url.port;
-    }
-
-    if (url.protocol === 'https:') {
-      headers['x-forwarded-ssl'] = 'on';
-    }
+  if (!response.ok || !response.headers.has('x-astropress-document')) {
+    const names = calls.map(({ hook }) => hook).join(', ');
+    throw new Error(`WordPress hooks (${names}) failed for ${path}: ${response.status} ${response.statusText}`);
   }
 
-  return headers;
+  const { results } = await response.json() as { results: HookOutput[] };
+  return results;
+}
+
+/** Output made for a signed-in visitor or a cart must never be served to anyone else. */
+function mayCache(options: HookOptions, request: AstroPressRequestContext): boolean {
+  return options.cache !== false
+    && process.env.ASTROPRESS_HOOKS_CACHE !== '0'
+    && !hasPersonalCookies(request.cookie)
+    && !hasIdentityCookies(request.cookie, cacheSettings().bypassCookies);
 }
 
 function createCacheKey(
@@ -176,51 +171,7 @@ function createCacheKey(
   hook: string,
   context: TemplateContext,
   value: unknown,
-  args: unknown[] | undefined,
-) {
-  return JSON.stringify({
-    type,
-    hook,
-    context: context.cacheKey,
-    route: context.route.kind,
-    slug: context.slug,
-    postType: context.postType,
-    page: context.page,
-    value,
-    args,
-  });
-}
-
-function readCache<T extends HookRenderResult | HookFilterResult>(key: string, options: HookOptions): T | null {
-  if (!shouldCache(options)) return null;
-
-  const entry = cache.get(key);
-
-  if (!entry) return null;
-
-  if (entry.expiresAt < Date.now()) {
-    cache.delete(key);
-    return null;
-  }
-
-  return entry.value as T;
-}
-
-function writeCache(key: string, value: HookRenderResult | HookFilterResult, options: HookOptions) {
-  if (!shouldCache(options)) return;
-
-  cache.set(key, {
-    expiresAt: Date.now() + ttl(options) * 1000,
-    value,
-  });
-}
-
-function shouldCache(options: HookOptions) {
-  if (options.cache === false || process.env.ASTROPRESS_HOOKS_CACHE === '0') return false;
-  if (process.env.NODE_ENV === 'development' && process.env.ASTROPRESS_HOOKS_CACHE !== '1') return false;
-  return true;
-}
-
-function ttl(options: HookOptions) {
-  return options.ttl ?? Number(process.env.ASTROPRESS_HOOKS_CACHE_TTL ?? 300);
+  args: unknown[],
+): string {
+  return JSON.stringify({ type, hook, context: context.cacheKey, value, args });
 }

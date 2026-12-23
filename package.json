@@ -16,8 +16,8 @@
       "import": "./dist/astro.js"
     },
     "./woocommerce": {
-      "types": "./dist/woocommerce.d.ts",
-      "import": "./dist/woocommerce.js"
+      "types": "./dist/woocommerce/index.d.ts",
+      "import": "./dist/woocommerce/index.js"
     },
     "./wordpress": {
       "types": "./dist/wordpress/index.d.ts",
@@ -30,6 +30,7 @@
     "composer": "tsx src/cli.ts composer",
     "wp": "tsx src/cli.ts wp",
     "build": "rm -rf dist && tsc",
+    "test": "tsx --test \"test/**/*.test.ts\"",
     "prepack": "npm run build",
     "pack:dry": "npm pack --dry-run",
     "publish:npm": "npm publish --access public",

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { readCookie, wooCartTokenCookie } from './http/cookies.js';
 
 export interface AstroPressAstroLike {
   request: Request;
@@ -16,7 +17,7 @@ export interface AstroPressRequestContext {
   headers: Headers;
   cookie: string;
   wooCartToken?: string;
-  responseHeaders?: Headers;
+  responseHeaders: Headers;
   responseCookies: string[];
   locals?: App.Locals;
   redirect?: (path: string, status?: 300 | 301 | 302 | 303 | 304 | 307 | 308) => Response;
@@ -52,8 +53,8 @@ export function getOptionalRequestContext(): AstroPressRequestContext | null {
 }
 
 export function forwardResponseCookies(response: Response, context: AstroPressRequestContext): void {
-  for (const cookie of getResponseSetCookies(response.headers)) {
-    context.responseHeaders?.append('set-cookie', cookie);
+  for (const cookie of response.headers.getSetCookie()) {
+    context.responseHeaders.append('set-cookie', cookie);
     context.responseCookies.push(cookie);
   }
 }
@@ -65,84 +66,12 @@ function createRequestContext(astro: AstroPressAstroLike): AstroPressRequestCont
     url: astro.url ?? new URL(astro.request.url),
     headers,
     cookie: headers.get('cookie') ?? '',
-    wooCartToken: readCookie(headers.get('cookie') ?? '', 'astropress_woocommerce_cart_token'),
-    responseHeaders: astro.response?.headers,
+    wooCartToken: readCookie(headers.get('cookie') ?? '', wooCartTokenCookie),
+    // Middleware has no response yet. It copies these to the final response.
+    responseHeaders: astro.response?.headers ?? new Headers(),
     responseCookies: [],
     locals: astro.locals,
     redirect: astro.redirect,
     cache: new Map(),
   };
-}
-
-function getResponseSetCookies(headers: Headers): string[] {
-  const withCookieHelpers = headers as Headers & {
-    getSetCookie?: () => string[];
-    raw?: () => Record<string, string[] | undefined>;
-  };
-
-  if (withCookieHelpers.getSetCookie) {
-    const cookies = withCookieHelpers.getSetCookie();
-    if (cookies.length > 0) return cookies;
-  }
-
-  const rawCookies = withCookieHelpers.raw?.()['set-cookie'];
-
-  if (rawCookies?.length) {
-    return rawCookies;
-  }
-
-  const cookie = headers.get('set-cookie');
-  return cookie ? splitCombinedSetCookieHeader(cookie) : [];
-}
-
-function splitCombinedSetCookieHeader(header: string): string[] {
-  const cookies: string[] = [];
-  let start = 0;
-  let inExpires = false;
-
-  for (let index = 0; index < header.length; index++) {
-    const char = header[index];
-
-    if (char === ',') {
-      if (looksLikeCookieStart(header.slice(index + 1))) {
-        cookies.push(header.slice(start, index).trim());
-        start = index + 1;
-        inExpires = false;
-      }
-      continue;
-    }
-
-    if (char === ';') {
-      inExpires = false;
-      continue;
-    }
-
-    if (!inExpires && header.slice(index, index + 8).toLowerCase() === 'expires=') {
-      inExpires = true;
-      index += 7;
-    }
-  }
-
-  cookies.push(header.slice(start).trim());
-  return cookies.filter(Boolean);
-}
-
-function looksLikeCookieStart(value: string): boolean {
-  return /^\s*[^=;,\s]+=/.test(value);
-}
-
-function readCookie(header: string, name: string): string | undefined {
-  for (const cookie of header.split(';')) {
-    const [cookieName, ...value] = cookie.trim().split('=');
-
-    if (cookieName !== name) continue;
-
-    try {
-      return decodeURIComponent(value.join('='));
-    } catch {
-      return value.join('=');
-    }
-  }
-
-  return undefined;
 }

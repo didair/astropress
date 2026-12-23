@@ -91,7 +91,7 @@ npm run start
 
 For this first production shape, WordPress owns media. AstroPress serves WordPress-origin `/wp-content/uploads` URLs and does not sync uploads to a CDN, rewrite media URLs, or run WordPress media through Astro's image pipeline.
 
-Set `ASTROPRESS_PHP_FPM_WORKERS` to a positive integer to change the PHP-FPM worker limit (default: `4`). Size this value for available memory and WordPress request cost. PHP-FPM and Nginx listen only inside the runtime. For a single-image deployment, install both in the image, run `astropress build` when the image is built, and use `astropress start` as the container command. Keep uploads on persistent storage. Set the eight standard WordPress auth key/salt environment variables to stable deployment secrets so a restart does not invalidate login cookies.
+Set `ASTROPRESS_PHP_FPM_WORKERS` to a positive integer to change the PHP-FPM worker limit (default: `4`). Size this value for available memory and WordPress request cost. PHP-FPM and Nginx listen only inside the runtime. For a single-image deployment, install both in the image, run `astropress build` when the image is built, and use `astropress start` as the container command. Keep uploads on persistent storage. Set the eight standard WordPress auth key/salt environment variables to stable deployment secrets. Keys that are missing are generated once and stored in `.astropress/auth-keys.json`, which is lost when a container is replaced and then signs everyone out.
 
 For dynamic WooCommerce/cart/account pages, render with `renderWordPressPage({ cache: false })` and keep those routes uncached at any outer proxy/CDN layer.
 
@@ -197,28 +197,126 @@ import { getMenuByLocation } from 'astropress/wordpress';
 const menu = await getMenuByLocation('primary');
 ```
 
-## WordPress hooks in Astro
+## How a page is rendered
 
-Astro templates can ask the internal WordPress runtime to render real WordPress actions and filters during SSR:
+Astro takes the place of the WordPress theme. For each page, AstroPress sends the visitor's URL to WordPress once. WordPress runs as it does for a classic theme: it decides what the URL is, runs the main query and lets plugins do their work. Instead of including a PHP template, it returns the result to Astro, which picks a template and renders it.
+
+WordPress therefore owns redirects, 404s, feeds, sitemaps, `robots.txt`, and archive page sizes.
+
+### Output from WordPress and plugins
+
+Templates and layouts receive a `wp` prop with everything plugins add around the content. No hooks are needed:
+
+```astro
+---
+import type { LayoutTemplateProps as Props } from 'wp-types';
+
+const { wp } = Astro.props;
+---
+
+<html lang={wp?.language}>
+  <head>
+    <Fragment set:html={wp?.head} />
+  </head>
+  <body class={wp?.bodyClass}>
+    <Fragment set:html={wp?.bodyOpen} />
+    <slot />
+    <Fragment set:html={wp?.footer} />
+  </body>
+</html>
+```
+
+`wp.head` contains the document title when WordPress or an SEO plugin provides one. Only add your own `<title>` when it does not, as the default layout does.
+
+### Custom actions and filters
+
+Use hooks for your own actions, as you would in Twig:
 
 ```astro
 ---
 import { createHooks } from 'astropress/wordpress';
 
 const hooks = createHooks(Astro.props);
-const head = await hooks.action('wp_head');
-const content = await hooks.filter('the_content', Astro.props.content);
+const banner = await hooks.action('my_shop_banner');
+const price = await hooks.filter('my_price_label', '100 kr');
 ---
 
-<Fragment set:html={head.rendered} />
-<article set:html={content.value} />
+<Fragment set:html={banner.rendered} />
+<span set:html={price.value} />
 ```
 
-The default layout renders `wp_head` after WordPress has finished loading. When
-that output contains a document title (for example from Yoast SEO), it owns the
-title; the layout's content-title fallback is emitted only when WordPress does
-not provide one. Custom layouts should follow the same single-owner pattern to
-avoid duplicate titles or SEO metadata.
+Hooks called at the same moment share one extra WordPress request. To avoid that request as well, list the actions you always use:
+
+```ts
+export default defineConfig({
+  wordpress: {
+    hooks: {
+      capture: ['my_shop_banner'],
+    },
+  },
+});
+```
+
+They then run together with the page, and `hooks.action('my_shop_banner')` returns that output.
+
+### Fewer requests
+
+Reads made at the same moment, such as `getProducts()` in several components, are combined into one WordPress request automatically. Repeated reads on a page are answered from memory. Prefer `Promise.all` over several `await`s in a row. Use `readRestBody('/wp/v2/...')` from `astropress/wordpress` instead of `fetch` for your own reads, so they are included. These reads are for public data: visitor cookies are not sent.
+
+When a page always needs certain data, send it along with the page from PHP. Templates do not change:
+
+```php
+add_filter('astropress/preload', function (array $paths, ?array $route) {
+    if (($route['postType'] ?? '') === 'product' && isset($route['item'])) {
+        $paths[] = '/wc/store/v1/products/reviews?product_id=' . $route['item']['id'] . '&per_page=8';
+    }
+
+    return $paths;
+}, 10, 2);
+```
+
+The path must have the same parameters as the read in the template. Menus and the current WooCommerce product are always included.
+
+To pass values that have no REST route, use the `astropress/page_data` filter. The array it returns is available as `wp.data`.
+
+### Content cache
+
+In production, AstroPress keeps what WordPress returned in memory and shares it between visitors, so most visits do not start WordPress at all. Astro still renders every page.
+
+The cache is emptied as soon as content changes: posts, products, prices, stock, terms, menus, approved comments, and settings. The next visitor sees the change.
+
+Never shared:
+
+- pages and hook output for signed-in visitors and visitors who entered a post password,
+- carts, customers and orders,
+- pages WordPress or a plugin marks as private, such as the WooCommerce checkout (`DONOTCACHEPAGE`, a `no-store` or `private` header, or a cookie).
+
+Guests with a cart do get shared pages, with their own cart loaded separately through `getCart()`. A PHP hook that prints something about the visitor or their cart into a page must therefore mark the page as private:
+
+```php
+add_filter('astropress/shareable', fn (bool $shareable) => $shareable && ! is_page('my-offers'));
+```
+
+Shared pages are requested without cookies, language or IP address. If a plugin shows guests different content based on a cookie, list the beginning of its name in `bypassCookies`. Those visitors then always go to WordPress.
+
+```ts
+export default defineConfig({
+  wordpress: {
+    cache: {
+      ttl: 300, // seconds until content is loaded again
+      staleFor: 3600, // seconds after that in which old content is shown while it loads
+      maxSize: 128, // megabytes
+      bypassCookies: ['pll_language'],
+    },
+  },
+});
+```
+
+Use `cache: false` to turn it off, or set `ASTROPRESS_CACHE` to `0` or `1`. It is off during development.
+
+Changes made directly in the database are not noticed until `ttl` has passed. Restarting AstroPress empties the cache. From PHP, call `do_action('astropress/purge')`. Each container has its own cache: when you run several, a change reaches the others after `ttl`.
+
+`astropress start` also runs WordPress' scheduled tasks every minute, because cached visits do not trigger them.
 
 ## Blocks and plugin assets
 

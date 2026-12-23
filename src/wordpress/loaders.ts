@@ -1,13 +1,10 @@
 import type { CacheHint, LiveDataCollection, LiveDataEntry } from 'astro';
 import type { LiveLoader as AstroLiveLoader } from 'astro/loaders';
-import { getMenus, type WpMenu } from './wordpress/menus.js';
-import {
-  getWordPressRequestApiBase,
-  getWordPressRequestBaseUrl,
-  resolveWordPressRoute,
-  type WpContentItem,
-  type WpResolvedRoute,
-} from './wordpress/client.js';
+import { readRest, readRestBody, WordPressRestError } from './http/rest.js';
+import { getMenus, type WpMenu } from './menus.js';
+import type { WpContentItem } from './model/content.js';
+import type { WpArchivePayload, WpResolvedRoute } from './model/routes.js';
+import { resolveWordPressRoute } from './page/load-page.js';
 
 export type LiveCacheHint = CacheHint;
 export type LiveEntry<TData extends Record<string, any>> = LiveDataEntry<TData>;
@@ -69,6 +66,7 @@ export function wpRouteLoader(): LiveLoader<WpResolvedRouteData, WpRouteEntryFil
 
 export interface WpPostTypeLoaderOptions {
   postType: string;
+  /** @deprecated No longer needed. Items are read by post type. */
   restBase?: string;
 }
 
@@ -85,39 +83,21 @@ export interface WpPostCollectionFilter {
 }
 
 export function wpPostTypeLoader(options: WpPostTypeLoaderOptions): LiveLoader<WpContentItemData, WpPostEntryFilter, WpPostCollectionFilter> {
-  const restBase = options.restBase ?? defaultRestBase(options.postType);
+  const { postType } = options;
 
   return {
-    name: `astropress:${options.postType}`,
+    name: `astropress:${postType}`,
     async loadEntry({ filter }) {
       const item = filter.id !== undefined
-        ? await fetchWordPressItemById(restBase, filter.id)
+        ? await fetchItemById(filter.id)
         : filter.slug
-          ? await fetchWordPressItemBySlug(restBase, filter.slug)
+          ? (await fetchItems(postType, { slug: filter.slug, perPage: 1 }))[0]
           : undefined;
 
-      if (!item) {
-        return undefined;
-      }
-
-      return contentEntry(item);
+      return item ? contentEntry(item) : undefined;
     },
     async loadCollection({ filter }) {
-      const url = new URL(`${getWordPressRequestApiBase()}/${restBase}`);
-      url.searchParams.set('_embed', '1');
-      url.searchParams.set('page', String(filter?.page ?? 1));
-      url.searchParams.set('per_page', String(filter?.perPage ?? 10));
-
-      if (filter?.search) {
-        url.searchParams.set('search', filter.search);
-      }
-
-      if (filter?.slug) {
-        url.searchParams.set('slug', filter.slug);
-      }
-
-      const { items } = await fetchWordPressList(url);
-      const entries = items.map(contentEntry);
+      const entries = (await fetchItems(postType, filter ?? {})).map(contentEntry);
 
       return {
         entries,
@@ -169,71 +149,18 @@ type WpResolvedRouteData = WpResolvedRoute & Record<string, unknown>;
 type WpContentItemData = WpContentItem & Record<string, unknown>;
 type WpMenuData = WpMenu & Record<string, unknown>;
 
-function defaultRestBase(postType: string) {
-  if (postType === 'post') {
-    return 'posts';
-  }
+async function fetchItemById(id: string | number): Promise<WpContentItem | undefined> {
+  const response = await readRest<WpContentItem>('/astropress/v1/post', { id });
 
-  if (postType === 'page') {
-    return 'pages';
-  }
+  if (response.status === 404) return undefined;
+  if (response.status >= 400) throw new WordPressRestError('/astropress/v1/post', response.status);
 
-  return postType;
+  return response.body;
 }
 
-async function fetchWordPressItemById(restBase: string, id: string | number) {
-  return fetchBridgePost(id, restBase);
-}
-
-async function fetchWordPressItemBySlug(restBase: string, slug: string) {
-  const url = new URL(`${getWordPressRequestApiBase()}/${restBase}`);
-  url.searchParams.set('_embed', '1');
-  url.searchParams.set('slug', slug);
-
-  const { items } = await fetchWordPressList(url);
-  const item = items[0];
-  return item ? fetchBridgePost(item.id, restBase) : undefined;
-}
-
-async function fetchWordPressList(url: URL) {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`WordPress REST request failed: ${response.status} ${response.statusText}`);
-  }
-
-  const restItems = await response.json() as WpContentItem[];
-  const items = await Promise.all(restItems.map((item) => fetchBridgePost(item.id).then((bridgeItem) => bridgeItem ?? item)));
-  return {
-    items,
-    total: Number(response.headers.get('x-wp-total') ?? items.length),
-    totalPages: Number(response.headers.get('x-wp-totalpages') ?? 1),
-  };
-}
-
-async function fetchBridgePost(id: string | number, restBase?: string) {
-  const url = new URL(`${getWordPressRequestBaseUrl()}/wp-json/astropress/v1/post`);
-  url.searchParams.set('id', String(id));
-
-  if (restBase) {
-    url.searchParams.set('restBase', restBase);
-  }
-
-  return fetchWordPressJson<WpContentItem>(url, [404]);
-}
-
-async function fetchWordPressJson<T>(url: URL, emptyStatuses: number[] = []): Promise<T | undefined> {
-  const response = await fetch(url);
-
-  if (emptyStatuses.includes(response.status)) {
-    return undefined;
-  }
-
-  if (!response.ok) {
-    throw new Error(`WordPress REST request failed: ${response.status} ${response.statusText}`);
-  }
-
-  return response.json() as Promise<T>;
+async function fetchItems(postType: string, filter: WpPostCollectionFilter): Promise<WpContentItem[]> {
+  const archive = await readRestBody<WpArchivePayload>('/astropress/v1/archive', { postType, ...filter });
+  return archive.items;
 }
 
 function contentEntry(item: WpContentItem): LiveEntry<WpContentItemData> {

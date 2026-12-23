@@ -1,26 +1,30 @@
 <?php
 
-final class AstroPress_Bridge_Theme
-{
-    public static function forceTheme(): string
-    {
+declare(strict_types=1);
 
-        return ASTROPRESS_THEME;
+namespace AstroPress\Bridge\Theme;
+
+/** Pins the placeholder theme and registers configured menus. */
+final class PlaceholderTheme
+{
+    private const SLUG = 'astropress';
+
+    public static function slug(): string
+    {
+        return self::SLUG;
     }
 
     public static function registerNavMenus(): void
     {
-
-        $menus = AstroPress_Bridge_Theme::configuredMenus();
+        $menus = self::configuredMenus();
 
         if ($menus !== []) {
             register_nav_menus($menus);
         }
     }
 
-    public static function configuredMenus(): array
+    private static function configuredMenus(): array
     {
-
         if (! defined('ASTROPRESS_MENUS')) {
             return [];
         }
@@ -46,5 +50,4 @@ final class AstroPress_Bridge_Theme
 
         return $menus;
     }
-
 }

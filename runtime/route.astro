@@ -1,115 +1,74 @@
 ---
 export const prerender = false;
 
-import { getLiveEntry } from 'astro:content';
-import { createTemplateContext, templateCandidates } from 'astropress/wordpress';
-import type { WpResolvedRoute } from 'wp-types';
+import {
+  createTemplateContext,
+  loadWordPressPage,
+  templateCandidates,
+  toWordPressPage,
+  type TemplateRouteInfo,
+} from 'astropress/wordpress';
 
 type TemplateModule = {
-  default: unknown;
+  default: any;
 };
 
-const slug = Astro.params.slug ?? '';
-const routePath = `${Astro.url.pathname}${Astro.url.search}`;
-const routeResult = await getLiveEntry('routes', { path: routePath });
-
-if (routeResult.error && routeResult.error.name !== 'LiveEntryNotFoundError') {
-  throw routeResult.error;
-}
-
-const route = routeResult.entry?.data as WpResolvedRoute | undefined;
-let candidates: string[] = [];
-
-if (!route) {
-  Astro.response.status = 404;
-  Astro.response.statusText = 'Not Found';
-}
-
+const projectRoot = '/src/templates/';
+const defaultRoot = '../defaults/templates/';
 const projectTemplates = import.meta.glob<TemplateModule>('/src/templates/**/*.astro');
 const defaultTemplates = import.meta.glob<TemplateModule>('../defaults/templates/**/*.astro');
-const projectLayouts = import.meta.glob<TemplateModule>('/src/templates/layouts/**/*.astro');
-const defaultLayouts = import.meta.glob<TemplateModule>('../defaults/templates/layouts/**/*.astro');
-let Template: any = null;
-let Layout: any = null;
-let templatePath = '';
-let templateSource: 'project' | 'astropress' | null = null;
-const showDebug = import.meta.env.DEV;
-let context = null;
 
-const projectLayoutLoader = projectLayouts['/src/templates/layouts/Base.astro'];
-const defaultLayoutLoader = defaultLayouts['../defaults/templates/layouts/Base.astro'];
-const layoutLoader = projectLayoutLoader ?? defaultLayoutLoader;
+const result = await loadWordPressPage(Astro);
 
-if (layoutLoader) {
-  Layout = (await layoutLoader()).default;
+// Redirects, feeds, sitemaps and WordPress' own error pages go to the browser unchanged.
+if (result.kind === 'response') {
+  return result.response;
 }
 
-if (route) {
-  context = createTemplateContext(route, {
-    path: routePath,
-    url: Astro.url.toString(),
-  });
-  candidates = templateCandidates(route);
+const { document } = result;
+const { route } = document;
+const path = `${Astro.url.pathname}${Astro.url.search}`;
+const candidates = route ? templateCandidates(route) : ['404.astro'];
+const [template, layout] = await Promise.all([loadTemplate(candidates), loadTemplate(['layouts/Base.astro'])]);
+const context = route ? createTemplateContext(route, { path, url: Astro.url.toString() }) : null;
 
-  for (const candidate of candidates) {
-    const projectPath = `/src/templates/${candidate}`;
-    const defaultPath = `../defaults/templates/${candidate}`;
-    const projectLoader = projectTemplates[projectPath];
-    const defaultLoader = defaultTemplates[defaultPath];
-    const loader = projectLoader ?? defaultLoader;
-
-    if (loader) {
-      Template = (await loader()).default;
-      templatePath = candidate;
-      templateSource = projectLoader ? 'project' : 'astropress';
-      break;
-    }
-  }
-} else {
-  candidates = ['404.astro'];
-  const projectLoader = projectTemplates['/src/templates/404.astro'];
-  const defaultLoader = defaultTemplates['../defaults/templates/404.astro'];
-  const loader = projectLoader ?? defaultLoader;
-
-  if (loader) {
-    Template = (await loader()).default;
-    templatePath = '404.astro';
-    templateSource = projectLoader ? 'project' : 'astropress';
-  }
+if (!template || !layout) {
+  throw new Error(`No template found for ${path}. Looked for: ${candidates.join(', ')}`);
 }
 
-const toolbarRouteInfo = showDebug ? {
-  path: routePath,
-  matched: Boolean(route),
-  kind: context?.route.kind ?? '404',
-  liveCollection: routeResult.entry ? {
-    collection: 'routes',
-    entryId: routeResult.entry.id,
-    cacheHint: routeResult.cacheHint ?? null,
-  } : null,
+Astro.response.status = document.status;
+
+const Template = template.component;
+const templateProps = context ?? { slug: Astro.params.slug ?? '' };
+const toolbarRouteInfo: TemplateRouteInfo | null = import.meta.env.DEV ? {
+  path,
+  matched: route !== null,
+  kind: route?.kind ?? '404',
   postType: context?.postType ?? null,
   slug: context?.slug ?? null,
   page: context?.page ?? null,
   totalPages: context?.totalPages ?? null,
-  template: templatePath || null,
-  templateSource,
+  template: template.path,
+  templateSource: template.source,
   candidateTemplates: candidates,
 } : null;
+
+/** The first template that exists. For each name, the project's file wins over the default. */
+async function loadTemplate(paths: string[]) {
+  for (const templatePath of paths) {
+    const projectLoader = projectTemplates[`${projectRoot}${templatePath}`];
+    const loader = projectLoader ?? defaultTemplates[`${defaultRoot}${templatePath}`];
+
+    if (loader) {
+      return {
+        component: (await loader()).default,
+        path: templatePath,
+        source: projectLoader ? 'project' as const : 'astropress' as const,
+      };
+    }
+  }
+
+  return null;
+}
 ---
-{Template && context ? (
-  <Template {...context} Layout={Layout} toolbarRouteInfo={toolbarRouteInfo} />
-) : Template ? (
-  <Template slug={slug} Layout={Layout} toolbarRouteInfo={toolbarRouteInfo} />
-) : Layout ? (
-  <Layout title="Not found" toolbarRouteInfo={toolbarRouteInfo}>
-    <article>
-      <h1>Not found</h1>
-      <p>No WordPress route matched <code>{Astro.url.pathname}</code>.</p>
-    </article>
-  </Layout>
-) : (
-  <article>
-    <h1>Not found</h1>
-    <p>No WordPress route matched <code>{Astro.url.pathname}</code>.</p>
-  </article>
-)}
+<Template {...templateProps} Layout={layout.component} wp={toWordPressPage(document)} toolbarRouteInfo={toolbarRouteInfo} />

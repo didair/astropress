@@ -35,20 +35,24 @@ export async function runSmoke() {
       run: () => expectHttp(`${baseUrl}/wp-content/themes/astropress/style.css`, [200], 'text/css'),
     },
     {
-      label: 'AstroPress route bridge',
-      run: () => expectJson(`${baseUrl}/wp-json/astropress/v1/resolve?path=/`, ['found', 'kind']),
-    },
-    {
       label: 'AstroPress type metadata',
       run: () => expectJson(`${baseUrl}/wp-json/astropress/v1/types`, ['postTypes', 'taxonomies']),
     },
     {
-      label: 'Internal hook endpoint is not public',
-      run: () => expectHttp(`${baseUrl}/index.php?astropress_internal_hook=1`, [403], 'application/json'),
+      label: 'Batch endpoint is not public',
+      run: () => expectHttp(`${baseUrl}/index.php?rest_route=/astropress/v1/batch`, [401, 403], 'application/json', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paths: ['/'] }),
+      }),
     },
     {
-      label: 'Internal render endpoint is not public',
-      run: () => expectHttp(`${baseUrl}/index.php?astropress_internal_render_post=1`, [403], 'application/json'),
+      label: 'Internal auth endpoint is not public',
+      run: () => expectHttp(`${baseUrl}/index.php?astropress_internal_auth=1`, [403], 'application/json'),
+    },
+    {
+      label: 'Unknown URL returns 404',
+      run: () => expectHttp(`${baseUrl}/astropress-smoke-test-missing-page/`, [404], 'text/html'),
     },
     ...(production ? [] : [
       {
@@ -78,8 +82,8 @@ export async function runSmoke() {
   process.exitCode = failures > 0 ? 1 : 0;
 }
 
-async function expectHttp(url: string, statuses: number[], expectedContentType?: string) {
-  const response = await fetchWithTimeout(url, { method: 'GET' });
+async function expectHttp(url: string, statuses: number[], expectedContentType?: string, init: RequestInit = {}) {
+  const response = await fetchWithTimeout(url, init);
   const contentType = response.headers.get('content-type') ?? '';
 
   if (!statuses.includes(response.status)) {
